@@ -935,15 +935,59 @@ public class QueryFormController {
 
 	@RequestMapping(value = "/getCuratable", method = RequestMethod.GET)
 	public String getCuratable(@ModelAttribute("CuratableCondition") CuratableCondition curCond, Model model) {
-		String curatable = PubMedDbService.getCuratableFromHbase(curCond);
-		model.addAttribute("message", curatable);
+		String curatable = "";
+		try {
+			curatable = PubMedDbService.getCuratable(curCond);
+		} catch (Exception e) {
+			e.printStackTrace();
+		}
+		model.addAttribute("message", curatable == null ? "" : curatable);
 
 		return "SimpleMessage";
 	}
 
+	/**
+	 * The "Not Curatable" flags for a whole page of curation results in one request,
+	 * as JSON: {"19176382":"N", ...}, with papers nobody has marked left out.
+	 *
+	 * browseCuration.vm calls this once per page. The alternative the velocity templates
+	 * used to use -- an $import.read() per result row -- cost one server-side HTTP
+	 * request per hit, inside Solr's own request thread.
+	 */
+	@RequestMapping(value = "/getCuratableBatch", method = RequestMethod.GET)
+	public String getCuratableBatch(@RequestParam(value = "PmIds", required = false) String pmIds,
+			HttpServletResponse response) throws Exception {
+		Map<String, String> flags = Collections.emptyMap();
+		try {
+			if (pmIds != null && !pmIds.trim().isEmpty()) {
+				flags = PubMedDbService.getCuratableBatch(Arrays.asList(pmIds.split(",")));
+			}
+		} catch (Exception e) {
+			e.printStackTrace();
+			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+		}
+
+		// Solr and QueryBuilder are served from the same host (see UrlUtils.getSiteUrl),
+		// so the browser call is same-origin; the header keeps it working on deployments
+		// where the curation pages are served from elsewhere. Read-only, public pmid
+		// flags, no credentials.
+		response.setHeader("Access-Control-Allow-Origin", "*");
+		response.setContentType("application/json;charset=UTF-8");
+		response.getWriter().print(new Gson().toJson(flags));
+		return null;
+	}
+
 	@RequestMapping(value = "/setCuratable", method = RequestMethod.GET)
 	public String setCuratable(@ModelAttribute("CuratableCondition") CuratableCondition curCond, Model model) {
-		String curatable = PubMedDbService.setCuratableToHbase(curCond.getPmId(), curCond.getCuratable());
+		String curatable;
+		try {
+			curatable = PubMedDbService.setCuratable(curCond.getPmId(), curCond.getCuratable(), curCond.getUserKey());
+		} catch (Exception e) {
+			// Report the failure instead of returning null: the HBase version could not
+			// tell the curator that their click had not been saved.
+			e.printStackTrace();
+			curatable = "ERROR";
+		}
 		model.addAttribute("message", curatable);
 		return "SimpleMessage";
 	}

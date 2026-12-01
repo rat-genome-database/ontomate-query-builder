@@ -1,32 +1,43 @@
 package edu.mcw.rgd.service;
 
+import java.util.Collection;
+import java.util.Map;
+
+import edu.mcw.rgd.dao.CuratableDAO;
 import edu.mcw.rgd.model.CuratableCondition;
 
 public class PubMedDbService {
 
-	
-	public static String getCuratableFromHbase(CuratableCondition curCond) {
-		setFetchedToHbase(curCond);
+	private static final CuratableDAO curatableDAO = new CuratableDAO();
 
-		try {
-			String curatable = HBaseService.getHbaseField(curCond.getPmId(), "c:y");
-			return curatable;
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
-		return null;
+	/**
+	 * The "Not Curatable" flag for one paper: 'Y', 'N', or null when no curator has
+	 * ever marked it.
+	 *
+	 * Reads ontomate_pmid_curatable instead of the HBase column 'c:y'. Unlike the HBase
+	 * version this no longer logs a "fetched" action as a side effect of a GET.
+	 */
+	public static String getCuratable(CuratableCondition curCond) throws Exception {
+		return curatableDAO.getCuratable(curCond.getPmId());
 	}
 
-	public static String setCuratableToHbase(String Pmid, Boolean value) {
-		
-		try {
-			String hbaesValue = value ? "Y" : "N"; 
-			HBaseService.setHbaseField(Pmid, "c:y", hbaesValue);
-			return hbaesValue;
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
-		return null;
+	/**
+	 * The flags for a whole result page in one round trip: pmid -> 'Y'/'N', with papers
+	 * nobody has marked absent from the map.
+	 */
+	public static Map<String, String> getCuratableBatch(Collection<String> pmids) throws Exception {
+		return curatableDAO.getCuratable(pmids);
+	}
+
+	/**
+	 * Records a curator's decision and returns the stored value, 'Y' or 'N'.
+	 *
+	 * Exceptions propagate on purpose: the HBase version swallowed them and returned
+	 * null, so a failed write looked identical to a successful one and the curator's
+	 * click was silently lost.
+	 */
+	public static String setCuratable(String pmid, Boolean value, String userKey) throws Exception {
+		return curatableDAO.setCuratable(pmid, Boolean.TRUE.equals(value), userKey);
 	}
 
 	public static String getVisitedFromHbase(CuratableCondition curCond) {
