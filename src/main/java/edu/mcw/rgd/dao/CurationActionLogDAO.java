@@ -9,7 +9,9 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
+import edu.mcw.rgd.dao.impl.RGDUserDAO;
 import edu.mcw.rgd.model.CurationAction;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -47,6 +49,9 @@ public class CurationActionLogDAO extends AbstractDAO {
 	/** Full text opened; was HBase 'c:q' / 's:q'. */
 	public static final String ACTION_FULLTEXT = "fulltext";
 
+	/** Curator names never change, so one lookup per user key per restart is enough. */
+	private static final Map<String, String> userNamesByKey = new ConcurrentHashMap<>();
+
 	/**
 	 * action_date is left to the column default, which keeps the clock the database's
 	 * rather than each web server's.
@@ -69,7 +74,8 @@ public class CurationActionLogDAO extends AbstractDAO {
 	/**
 	 * Appends one action.
 	 *
-	 * @param userFullName display name, may be null
+	 * @param userFullName display name as the page sent it; blank or missing is resolved
+	 *                     from the user key rather than stored empty
 	 * @param detail       action specific extra, may be null
 	 */
 	public void logAction(String pmid, String source, String action, String userKey,
@@ -80,10 +86,44 @@ public class CurationActionLogDAO extends AbstractDAO {
 		if (userKey == null || userKey.trim().isEmpty()) {
 			throw new IllegalArgumentException("logAction requires a user key");
 		}
+		String key = userKey.trim();
 
 		JdbcTemplate jdbcTemplate = new JdbcTemplate(getDataSource());
-		jdbcTemplate.update(INSERT_SQL, pmid.trim(), source, action, userKey.trim(),
-				userFullName, detail);
+		jdbcTemplate.update(INSERT_SQL, pmid.trim(), source, action, key,
+				resolveUserFullName(key, userFullName), detail);
+	}
+
+	/**
+	 * The name to record for an action.
+	 *
+	 * The display name arrives as a query parameter threaded from the curation tool
+	 * through a JSP, a hidden form field and a velocity template, so it can turn up
+	 * blank; the HBase cell had the same hole and the pages rendered it as "??". The
+	 * user key is the reliable half, so fall back to the username it maps to.
+	 *
+	 * Returns null rather than an empty string, so "no name" is one value in the column
+	 * and a later backfill can find those rows.
+	 */
+	String resolveUserFullName(String userKey, String userFullName) {
+		if (userFullName != null && !userFullName.trim().isEmpty()) return userFullName.trim();
+
+		// An anonymous visitor is logged by IP address, which maps to no user row.
+		if (!userKey.matches("\\d+")) return null;
+
+		String cached = userNamesByKey.get(userKey);
+		if (cached != null) return cached;
+
+		try {
+			String userName = new RGDUserDAO().getCurationUser(Integer.parseInt(userKey));
+			if (userName != null && !userName.trim().isEmpty()) {
+				userNamesByKey.put(userKey, userName.trim());
+				return userName.trim();
+			}
+		} catch (Exception e) {
+			// A missing name must not stop the action being recorded.
+			e.printStackTrace();
+		}
+		return null;
 	}
 
 	/**
