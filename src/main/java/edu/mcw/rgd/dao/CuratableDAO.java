@@ -2,11 +2,9 @@ package edu.mcw.rgd.dao;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -40,7 +38,7 @@ public class CuratableDAO extends AbstractDAO{
 	 * A caller that genuinely needs flags for thousands of papers at once wants to
 	 * filter on a Solr field instead of asking this table row by row.
 	 */
-	static final int MAX_BATCH_SIZE = 500;
+	static final int MAX_BATCH_SIZE = PmidBatch.MAX_BATCH_SIZE;
 
 	/**
 	 * rgdcore data source domain holding the OntoMate curation tables.
@@ -54,10 +52,15 @@ public class CuratableDAO extends AbstractDAO{
 
 	private static final String SELECT_SQL = "SELECT pmid, curatable FROM ontomate_pmid_curatable WHERE pmid IN (";
 
+	/**
+	 * One statement, so two curators clicking the same paper cannot race between a
+	 * failed update and an insert. modified_date is left to the column default, which
+	 * keeps the clock the database's rather than the web server's.
+	 */
 	private static final String UPSERT_SQL =
-			"INSERT INTO ontomate_pmid_curatable (pmid, curatable, user_key, modified_date) VALUES (?, ?, ?, now()) " +
+			"INSERT INTO ontomate_pmid_curatable (pmid, curatable, user_key) VALUES (?, ?, ?) " +
 			"ON CONFLICT (pmid) DO UPDATE SET curatable = EXCLUDED.curatable, " +
-			"user_key = EXCLUDED.user_key, modified_date = EXCLUDED.modified_date";
+			"user_key = EXCLUDED.user_key, modified_date = now()";
 
 //	DataSource getDataSource() throws Exception {
 //		return DataSourceFactory.getInstance().getDataSource(DATA_SOURCE_DOMAIN);
@@ -112,31 +115,13 @@ public class CuratableDAO extends AbstractDAO{
 		return value;
 	}
 
-	/**
-	 * The select with one bind placeholder per pmid. Spelled out rather than using a
-	 * Postgres array binding so the table can be moved to the default RGD data source
-	 * without rewriting the query.
-	 */
+	/** The select with one bind placeholder per pmid. */
 	static String buildSelectSql(int pmidCount) {
-		StringBuilder sql = new StringBuilder(SELECT_SQL);
-		for (int i = 0; i < pmidCount; i++) {
-			sql.append(i == 0 ? "?" : ",?");
-		}
-		return sql.append(")").toString();
+		return SELECT_SQL + PmidBatch.placeholders(pmidCount) + ")";
 	}
 
 	/** Trimmed, de-duplicated, non-empty pmids, capped at {@link #MAX_BATCH_SIZE}. */
 	static List<String> normalize(Collection<String> pmids) {
-		if (pmids == null || pmids.isEmpty()) return Collections.emptyList();
-
-		Collection<String> distinct = new LinkedHashSet<>();
-		for (String pmid : pmids) {
-			if (pmid == null) continue;
-			String trimmed = pmid.trim();
-			if (!trimmed.isEmpty()) distinct.add(trimmed);
-		}
-
-		List<String> keys = new ArrayList<>(distinct);
-		return keys.size() > MAX_BATCH_SIZE ? keys.subList(0, MAX_BATCH_SIZE) : keys;
+		return PmidBatch.normalize(pmids);
 	}
 }

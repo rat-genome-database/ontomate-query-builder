@@ -14,11 +14,8 @@ import org.apache.commons.codec.binary.Base64;
 import org.apache.hadoop.hbase.util.Bytes;
 
 
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import edu.mcw.rgd.controller.QueryFormController;
-import edu.mcw.rgd.model.CuratableCondition;
 
 
 
@@ -70,26 +67,6 @@ public class HBaseService {
 		/*	logger.error("Error accessing PubMed HBase at gray04.rgd.mcw.edu:8080!!!");*/
 			throw e;
 		}
-	}
-	
-	public static void logActionToHbase(CuratableCondition curCond, String column) {
-		if (curCond.getUserKey() == null || curCond.getUserKey().length() == 0) return; 
-		if (curCond.getUserKey().equals("0")) {
-			String remoteAddress = ((ServletRequestAttributes)RequestContextHolder.currentRequestAttributes())
-				       .getRequest().getRemoteAddr();
-			if (remoteAddress.equals("141.106.161.149")) return;
-			curCond.setUserKey(remoteAddress);
-		}
-
-		try {
-			DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
-			Calendar cal = Calendar.getInstance();
-		/*	setHbaseField(curCond.getPmId(), column, curCond.getUserKey() + "|" + curCond.getUserFullName() + "|" + dateFormat.format(cal.getTime()));*/
-			return ;
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
-		return;
 	}
 	public static void main(String[] args) throws Exception {
 		DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");

@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import edu.mcw.rgd.datamodel.*;
 import edu.mcw.rgd.model.*;
 import edu.mcw.rgd.service.PubMedReference;
@@ -967,14 +968,25 @@ public class QueryFormController {
 			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
 		}
 
-		// Solr and QueryBuilder are served from the same host (see UrlUtils.getSiteUrl),
-		// so the browser call is same-origin; the header keeps it working on deployments
-		// where the curation pages are served from elsewhere. Read-only, public pmid
-		// flags, no credentials.
+		writeCurationJson(response, flags);
+		return null;
+	}
+
+	/**
+	 * Answers one of the batched curation-page lookups as JSON.
+	 *
+	 * Solr and QueryBuilder are served from the same host (see UrlUtils.getSiteUrl), so
+	 * the browser call is same-origin; the CORS header keeps it working on deployments
+	 * where the curation pages are served from elsewhere. Read-only, public pmid state,
+	 * no credentials.
+	 *
+	 * Dates are written in the "yyyy/MM/dd HH:mm:ss" format the curation pages have
+	 * always parsed, rather than Gson's locale-dependent default.
+	 */
+	private void writeCurationJson(HttpServletResponse response, Object payload) throws Exception {
 		response.setHeader("Access-Control-Allow-Origin", "*");
 		response.setContentType("application/json;charset=UTF-8");
-		response.getWriter().print(new Gson().toJson(flags));
-		return null;
+		response.getWriter().print(new GsonBuilder().setDateFormat("yyyy/MM/dd HH:mm:ss").create().toJson(payload));
 	}
 
 	@RequestMapping(value = "/setCuratable", method = RequestMethod.GET)
@@ -994,6 +1006,8 @@ public class QueryFormController {
 
 	@RequestMapping(value = "/addTermToBasket", method = RequestMethod.GET)
 	public String addTermToBasket(@ModelAttribute("CuratableCondition") CuratableCondition curCond, Model model) {
+		PubMedDbService.setTermCuratedToHbase(curCond);
+		model.addAttribute("message", curCond.getPmId());
 		return "SimpleMessage";
 	}
 
@@ -1015,6 +1029,30 @@ public class QueryFormController {
 	public String getAbstractVisited(@ModelAttribute("CuratableCondition") CuratableCondition curCond, Model model) {
 		model.addAttribute("message", PubMedDbService.getVisitedFromHbase(curCond));
 		return "SimpleMessage";
+	}
+
+	/**
+	 * Who last opened the abstract of each paper on a page of curation results, in one
+	 * request, as JSON keyed by pmid. Papers nobody has opened are left out.
+	 *
+	 * browseCuration.vm calls this once per page to draw the "Read by" line, which the
+	 * velocity template used to render from a per-document $import.read().
+	 */
+	@RequestMapping(value = "/getAbstractVisitedBatch", method = RequestMethod.GET)
+	public String getAbstractVisitedBatch(@RequestParam(value = "PmIds", required = false) String pmIds,
+			HttpServletResponse response) throws Exception {
+		Map<String, CurationAction> visits = Collections.emptyMap();
+		try {
+			if (pmIds != null && !pmIds.trim().isEmpty()) {
+				visits = PubMedDbService.getVisitedBatch(Arrays.asList(pmIds.split(",")));
+			}
+		} catch (Exception e) {
+			e.printStackTrace();
+			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+		}
+
+		writeCurationJson(response, visits);
+		return null;
 	}
 
 	@RequestMapping(value = "/openPubmed", method = RequestMethod.GET)
